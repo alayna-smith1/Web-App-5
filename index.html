@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1.0">
+    <title>Provo/Orem Amazing Race Creator</title>
+
+    <!-- Mapbox -->
+    <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet">
+    <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+    <script src="https://unpkg.com/@mapbox/mapbox-gl-geocoder@4.8.0/dist/mapbox-gl-geocoder.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/@mapbox/mapbox-gl-geocoder@4.8.0/dist/mapbox-gl-geocoder.css" />
+
+    <!-- PDF & QR Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            background: #fff;
+        }
+
+        header {
+            background: linear-gradient(90deg, #FF4500, #FFD700);
+            color: white;
+            text-align: center;
+            padding: 16px;
+            font-size: 26px;
+            font-weight: bold;
+        }
+
+        .container {
+            max-width: 900px;
+            margin: auto;
+            padding: 20px;
+        }
+
+        .step {
+            margin: 20px 0;
+            border: 1px solid #ddd;
+            padding: 12px;
+            border-radius: 6px;
+        }
+
+        button,
+        input,
+        select {
+            width: 100%;
+            padding: 8px;
+            font-size: 15px;
+            margin: 6px 0;
+        }
+
+        button {
+            background: #FF4500;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #e03e00;
+        }
+
+        .checkbox-group label {
+            display: block;
+            margin: 4px 0;
+            cursor: pointer;
+        }
+
+        #map {
+            height: 450px;
+            display: none;
+            margin-top: 18px;
+        }
+
+        .clueCard {
+            border: 1px solid #ccc;
+            padding: 8px;
+            margin: 10px 0;
+            border-radius: 6px;
+        }
+    </style>
+
+</head>
+
+<body>
+
+    <header>🏁 Provo/Orem Amazing Race Creator</header>
+
+    <div class="container">
+
+        <!-- Step 1: Generate + Select Locations -->
+        <div class="step">
+            <h3>Step 1 — Suggested Locations</h3>
+            <button onclick="populateSuggestions()">Generate Suggested Spots</button>
+            <div id="suggestions" class="checkbox-group"></div>
+
+            <h4>Add a Custom Stop</h4>
+            <input id="customStopInput" placeholder="Type a custom stop">
+            <button onclick="addCustomStop()">Add Custom Stop</button>
+
+            <h4>Selected Stops (max 5)</h4>
+            <div id="selectedStops"></div>
+        </div>
+
+        <!-- Step 2: Final Destination Search -->
+        <div class="step">
+            <h3>Step 2 — Choose Final Destination</h3>
+            <div id="geocoderFinal"></div>
+            <div id="finalLocationDisplay"></div>
+        </div>
+
+        <!-- Step 3: Riddle Style -->
+        <div class="step">
+            <h3>Step 3 — Choose Riddle Style</h3>
+            <select id="riddleStyle">
+                <option value="descriptive">Descriptive (feature-based)</option>
+            </select>
+        </div>
+
+        <button onclick="planRace()">Plan Race & Generate Clues</button>
+
+        <!-- Output -->
+        <div id="output"></div>
+
+        <!-- PDF Export -->
+        <button onclick="exportPDF()">Export Clue Sheet as PDF</button>
+
+        <!-- Map -->
+        <div id="map"></div>
+
+    </div>
+
+    <script>
+        mapboxgl.accessToken = "YOUR_MAPBOX_TOKEN_HERE";
+
+        // Curated suggestions
+        const curatedSpots = [
+            "Rock Canyon Trailhead",
+            "Kiwanis Park",
+            "Hillcrest Pickleball Courts",
+            "Provo River Parkway",
+            "Y Trail Parking Lot",
+            "BYU Creamery",
+            "Provo City Center Temple",
+            "Utah Lake Marina",
+            "Memorial Park (Provo)",
+            "Covey Center for the Arts"
+        ];
+
+        let selectedStops = [];
+        let finalPlace = null;
+
+        // SHOW SUGGESTIONS
+        function populateSuggestions() {
+            const container = document.getElementById("suggestions");
+            container.innerHTML = "";
+            const shuffled = curatedSpots.sort(() => Math.random() - 0.5);
+            shuffled.forEach(loc => {
+                container.innerHTML += `
+      <label><input type="checkbox" value="${loc}" onchange="toggleStop(this)">
+      ${loc}</label>
+    `;
+            });
+        }
+
+        function toggleStop(el) {
+            const val = el.value;
+            if (el.checked) {
+                if (selectedStops.length >= 5) {
+                    alert("Please select no more than 5 locations.");
+                    el.checked = false;
+                    return;
+                }
+                selectedStops.push(val);
+            } else {
+                selectedStops = selectedStops.filter(x => x !== val);
+            }
+            document.getElementById("selectedStops").innerText = selectedStops.join(" → ");
+        }
+
+        function addCustomStop() {
+            const val = document.getElementById("customStopInput").value.trim();
+            if (!val) return;
+            if (selectedStops.length >= 5) { alert("Max 5 total!"); return; }
+            selectedStops.push(val);
+            renderSelectedStops();
+            document.getElementById("customStopInput").value = "";
+        }
+
+        function renderSelectedStops() {
+            document.getElementById("selectedStops").innerText = selectedStops.join(" → ");
+        }
+
+        // FINAL DESTINATION SEARCH
+        const geocoderFinal = new MapboxGeocoder({
+            accessToken: mapboxgl.accessToken,
+            placeholder: "Search final destination…",
+            mapboxgl
+        });
+        document.getElementById("geocoderFinal").appendChild(geocoderFinal.onAdd());
+
+        geocoderFinal.on('result', (e) => {
+            finalPlace = e.result.place_name;
+            document.getElementById("finalLocationDisplay").innerText = "Final: " + finalPlace;
+        });
+
+        // RIDDLE GENERATOR (Descriptive)
+        function generateClue(from, to) {
+            const templates = [
+                `Find the next clue where the path flows from the hills on your left toward open skies ahead.`,
+                `Journey onward from this place where people gather, toward the breeze that meets your next horizon.`,
+                `Let your feet guide you from open fields where laughter echoes to the hint hidden beyond.`,
+                `From the stones that stand tall, move toward where nature sings and your clue awaits.`,
+                `Past the stretch where the river shimmers, turn your gaze to the fields beyond.`,
+            ];
+            return templates[Math.floor(Math.random() * templates.length)];
+        }
+
+        // PLAN THE RACE
+        async function planRace() {
+            if (selectedStops.length < 3) {
+                alert("Please choose at least 3 stops.");
+                return;
+            }
+            if (!finalPlace) {
+                alert("Please choose a final destination.");
+                return;
+            }
+
+            const teamA = [...selectedStops];
+            const teamB = [...selectedStops].reverse();
+
+            let riddleHTML = `<h2>Team A Clues</h2>`;
+            teamA.forEach((loc, i) => {
+                const nextLoc = i < teamA.length - 1 ? teamA[i + 1] : finalPlace;
+                riddleHTML += `<div class="clueCard"><strong>A${i + 1}:</strong> ${generateClue(loc, nextLoc)}</div>`;
+            });
+
+            riddleHTML += `<h2>Team B Clues</h2>`;
+            teamB.forEach((loc, i) => {
+                const nextLoc = i < teamB.length - 1 ? teamB[i + 1] : finalPlace;
+                riddleHTML += `<div class="clueCard"><strong>B${i + 1}:</strong> ${generateClue(loc, nextLoc)}</div>`;
+            });
+
+            document.getElementById("output").innerHTML = riddleHTML;
+            drawMapPaths(teamA, teamB, finalPlace);
+        }
+
+        // HELPER TO GET COORDS
+        async function getCoords(place) {
+            const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(place)}.json?access_token=${mapboxgl.accessToken}`;
+            const res = await fetch(url);
+            const data = await res.json();
+            return data.features?.[0]?.geometry?.coordinates;
+        }
+
+        async function drawMapPaths(A, B, finalName) {
+            const mapEl = document.getElementById("map");
+            mapEl.style.display = "block";
+
+            const allPlaces = [...new Set([finalName, ...A, ...B])];
+            const coordsMap = {};
+
+            for (let p of allPlaces) {
+                coordsMap[p] = await getCoords(p);
+            }
+
+            const map = new mapboxgl.Map({
+                container: "map",
+                style: "mapbox://styles/mapbox/streets-v11",
+                center: coordsMap[allPlaces[0]] || [-111.65, 40.25],
+                zoom: 12
+            });
+
+            function addLine(path, color) {
+                const coords = path.map(n => coordsMap[n]);
+                map.on('load', () => {
+                    map.addSource(color + path.join("-"), {
+                        type: "geojson",
+                        data: { type: "Feature", geometry: { type: "LineString", coordinates: coords } }
+                    });
+                    map.addLayer({
+                        id: color + path.join("-"),
+                        type: "line",
+                        source: color + path.join("-"),
+                        layout: { "line-join": "round", "line-cap": "round" },
+                        paint: { "line-color": color, "line-width": 4 }
+                    });
+                });
+            }
+
+            addLine([...A, finalName], "red");
+            addLine([...B, finalName], "blue");
+
+            allPlaces.forEach(name => {
+                new mapboxgl.Marker().setLngLat(coordsMap[name]).setPopup(new mapboxgl.Popup().setText(name)).addTo(map);
+            });
+        }
+
+        // PDF EXPORT
+        function exportPDF() {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF();
+            doc.text(document.getElementById("output").innerText, 10, 10);
+            doc.save("AmazingRace.pdf");
+        }
+    </script>
+
+</body>
+
+</html>
